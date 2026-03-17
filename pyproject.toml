@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools", "setuptools-scm", "wheel", "Cython"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fmqo-alloy-discovery"
+authors = [
+    {name = "Thomas Plehn", email = "Thomas.Plehn@dlr.de"},
+    {name = "Daniel Barragan-Yani"},
+    {name = "Eric Breitbarth"},
+    {name = "Guillermo Requena"},
+    {name = "David Melching", email = "David.Melching@dlr.de"},
+]
+description = "Factorization Machine based QUBO Optimization for Data-driven Non-convex Multi-objective Alloy Design Discovery"
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = ["QUBO-based quantum optimization",
+    "multi-objective optimization", "optimization under constraints", "alloy discovery", "CGFM", "DDTS", "factorization machine"]
+license = {file = "LICENSE"}
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "numpy~=1.26.4",
+    "mxnet~=1.8.0",
+    "dimod~=0.12.14",
+    "setuptools~=68.2.0",
+    "matplotlib~=3.8.3",
+    "pygmo~=2.19.5",
+    "deap~=1.4.1",
+    "sympy~=1.12",
+    "imageio~=2.34.2",
+    "imageio-ffmpeg~=0.5.1",
+    "scipy~=1.12.0",
+    "pandas~=2.2.2",
+    "scikit-learn~=1.4.1.post1",
+    "fastFM~=0.2.10",
+    "plotly~=5.24.1",
+    "optuna~=3.6.1",
+    "minorminer~=0.2.14",
+    "pyqubo~=1.4.0",
+    "dwave_networkx~=0.8.15",
+    "dwave.inspector~=0.5.4",
+]
+
+dynamic = ["version"]
+
+[tool.setuptools.dynamic]
+version = {attr = "fmqo.__version__"}
+
+[tool.setuptools]
+packages = ["fmqo"]
+
+[project.urls]
+Repository = "https://github.com/dlr-wf/fmqo-alloy-discovery"
+Issues = "https://github.com/dlr-wf/fmqo-alloy-discovery/issues"
