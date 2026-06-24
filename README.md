@@ -216,7 +216,10 @@ novel CGFM method can be executed according to the following instructions.
 `start_with = 1` as well as `do_for = 20`.
 
 **Step 2:** Customization of the working directory and data storage file path in the `config_SO_w_CGFM.conf` configuration 
-file by adjusting the parameters `work_dir` and `data_dir`.
+file by adjusting the parameters `work_dir` and `data_dir`. Further customization of the CGFM scheme can be applied in terms 
+of selecting between random or correlation-based assignments of the coordinate axis in the CGFM transformation with the 
+parameter `CGFM_prob_dc` or by applying the adapted non-uniform discretization of the CGFM coordinates with the parameter
+`CGFM_discretization_type`.
 
 **Step 3:** Start the `start_jobs.py` file:
 ```bash

@@ -1,5 +1,8 @@
 import numpy as np
 import pygmo as pg
+import matplotlib.pyplot as plt
+import scipy.stats as stats
+from dcor import distance_correlation
 
 
 def generate_random_composition_design(n=3):
@@ -369,3 +372,33 @@ def rescale_qubo_mat(quad, lin, scal, return_scaling=False):
         return quad, lin, scal, overall_max_abs_element
     else:
         return quad, lin, scal
+
+
+def distance_correlations(X, Y):
+    X = np.asarray(X)
+    rand_obj_index = np.random.randint(len(Y[0]))
+    Y = np.asarray(Y[:,rand_obj_index])
+
+    # Basic shape checks
+    if X.ndim != 2:
+        raise ValueError("X must be a 2D array of shape (N_data, N_var)")
+
+    if Y.ndim != 1:
+        raise ValueError("Y must be a 1D array of shape (N_data,)")
+
+    if X.shape[0] != Y.shape[0]:
+        raise ValueError("Number of samples in X and Y must match")
+
+    N_var = X.shape[1]
+
+    correlations = np.zeros(N_var)
+
+    for i in range(N_var):
+        correlations[i] = distance_correlation(X[:, i], Y)
+
+    abs_corr_sorting = np.argsort(correlations)
+    abs_corr_sorting = np.flip(abs_corr_sorting)
+
+    return {'abs_corr_sorting': abs_corr_sorting}
+
+

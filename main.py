@@ -31,8 +31,10 @@ import shutil
 import configparser
 import argparse
 
-from fmqo import fm_to_qubo, run_optimization, analyse, create_multi_phase_design
-from fmqo.coding import x_to_1hot_all0, coding_env
+from fmqo import fm_to_qubo
+from fmqo import run_optimization, analyse, create_multi_phase_design
+from fmqo.coding import (x_to_1hot_all0, x_to_1hot_all0_flex_CGFM_c, coding_env,
+                         decode_list_1hot_all0_flex_CGFM_c, decode_list_1hot_all0_to_x)
 from fmqo.util import build_storage
 
 # Command-line argument parsing
@@ -126,10 +128,24 @@ else:
 
 # Initialize the encoding environment
 c_env = coding_env(N_CGFM_coord=N_elem - int(not use_CGFM))
+# Define a probability for choosing the coordinate assignment according to distance correlation instead of shuffling
+c_env.p_smart = 0.0
+
+if use_CGFM:
+    c_env.p_smart = config.getfloat('CGFM', 'CGFM_prob_dc')
 
 # Set encoding and resolution parameters
 encoding = x_to_1hot_all0
-ratio_resolution = 100.0 / float(N_bits)
+if use_CGFM:
+    CGFM_discretization_type = config.get('CGFM', 'CGFM_discretization_type').strip()
+    if CGFM_discretization_type == 'uniform':
+        encoding = x_to_1hot_all0
+    elif  CGFM_discretization_type == 'adapted':
+        encoding = x_to_1hot_all0_flex_CGFM_c
+    else:
+        print('Invalid discretization scheme in config file. Use \'uniform\' or \'adapted\'.')
+
+#ratio_resolution = 100.0 / float(N_bits)
 
 # Set random seed for reproducibility
 numpy_seed = np.random.randint(0, 10 ** 6)
@@ -179,6 +195,7 @@ N_rep_wo_result = 0
 
 # Main Active Learning loop
 for rep in range(REP_NUM):
+
     rep -= N_rep_wo_result
     feas_sol_found = True
     rand_array = np.random.randint(0, 10 ** 6, 3)
@@ -186,6 +203,8 @@ for rep in range(REP_NUM):
     f_rand.flush()
 
     print(10*('\tAL iteration #: '+str(rep)))
+    print(unique_string)
+
 
     ######################################################################
     # STEP 1: Generation of the qubo based on the raw data and the fm algorithm
@@ -224,14 +243,18 @@ for rep in range(REP_NUM):
         else:
             qubo.load_data_from_file_m_obj()
 
-        print('qubo.X:',qubo.X[2])
+        print('qubo.X[-1]:',qubo.X[-1])
         # Write header to chronological log file
         f_chron.write('cycle#,' + (','.join(qubo.interest_list)) + ',' + (','.join([sc+'_optsol' for sc in qubo.interest_list[:N_elem+int(use_CGFM)]]))  + ',replaced_sol,dead_cycle#,ts_1,ts_2' + '\n')
 
     # Encode data and prepare for QUBO generation
-    print('qubo.X:', qubo.X[2])
+    print('qubo.X[-1]:', qubo.X[-1])
     qubo.encode_data(qubo.encoder, rescaling=True, info=False)
     print('Data encoding done.')
+    print('qubo.X_enc[-1]:', qubo.X_enc[-1])
+    print('encoder:', qubo.encoder)
+    print('p_dc:', c_env.p_smart)
+    print('Adapted grid meshing:', qubo.grid_points)
 
     # Apply DDTS transformation if enabled
     if use_DDTS:
@@ -330,11 +353,11 @@ for rep in range(REP_NUM):
     # Analyze optimization results
     sol_set, energies, N_feas_sol_found = run_optimization.analyse_sampleset(
         sampleset=sim,
-       decoder=qubo.decoder,
-       x_intervals=x_intervals,
-       N_elem=N_elem,
-       N_bits=N_bits,
-       limit_output_print=limit_output_print,
+        decoder=qubo.decoder,
+        x_intervals=x_intervals,
+        N_elem=N_elem,
+        N_bits=N_bits,
+        limit_output_print=limit_output_print
                          )
     num_sol = num_reads
 

@@ -101,7 +101,7 @@ class coding_env:
         - Prints confirmation of assignment
         """
         if len(assignment) != self.N_CGFM_coord + 1:
-            print('Error: Coordinate dimensionality wrong.')
+            print('Error: Coordinate dimensionality wrong.', len(assignment), 'must be', self.N_CGFM_coord + 1)
             return assignment
         else:
             self.shuffled_assignment_cart = assignment
@@ -346,12 +346,73 @@ def decode_list_1hot_all0_to_x(chr_parts, bit_array_list, boundaries):
     return np.array(values_f_list)
 
 
-# For testing:
-# decode bits from bin to real:
-# N_var=3
-# N_var_bits=10
-# parts = [[k*N_var_bits,(k+1)*N_var_bits - 1] for k in range(N_var)]
-# print('parts',parts)
-# print(decode_list_1hot_all0_to_x(parts, [[0,0,0,0,0,0,0,0,0,0, 1,0,0,0,0,0,0,0,0,0, 0,1,0,0,0,0,0,0,0,0],
-#                             [0,0,1,0,0,0,0,0,0,0, 0,0,0,1,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,1]], [[0,100.]]*N_var))
-#
+
+def x_to_1hot_all0_flex_CGFM_c(x, N=10, bound=[0., 0.5*np.pi]):
+
+    if not bound[0] <= x <= bound[1]:
+        print('Error: variable not in bounds with value:', x, 'and bounds:', bound)
+        return np.inf
+
+    x_ = (x - bound[0]) / (bound[1] - bound[0])
+    #print(x_)
+    delta = [np.arccos(np.sqrt(i*1.0/N))  for i in range(N)] #(bound[1] - bound[0]) / N
+    delta.reverse()
+
+    # for N=10:
+    # delta (reversed) = [0.3217505543966423, 0.46364760900080615, 0.5796397403637042, 0.6847192030022828, 0.7853981633974483,
+    #  0.8860771237926137, 0.9911565864311924, 1.1071487177940904, 1.2490457723982544, 1.5707963267948966]
+    delta = (0.5 * np.pi)**-1 * np.array(delta)
+
+    code = np.ones(N, dtype=int)
+    low_half = 0.5 * delta[0]
+    up_half = delta[-2] + 0.5 * (delta[-1] - delta[-2])
+    if x_ < low_half:
+        code = np.zeros(N, dtype=int)
+        return code
+    elif up_half <= x_:
+        code = np.zeros(N, dtype=int)
+        code[-1] = 1
+        return code
+    else:
+        code = np.zeros(N, dtype=int)
+        if delta[0] - 0.5 * (delta[0] - 0.0) <= x_ < delta[0] + 0.5 * (delta[1] - delta[0]):
+            code[0] = 1
+        for i in range(2,N):
+            if delta[i-1] - 0.5 * (delta[i-1] - delta[i-2]) <= x_ < delta[i-1] + 0.5 * (delta[i] - delta[i-1]):
+                code[i-1] = 1
+
+        return code
+
+
+def decode_list_1hot_all0_flex_CGFM_c(chr_parts, bit_array_list, boundaries):
+    decoded_array_list = []
+    N_bits = int(len(bit_array_list[0]) / len(chr_parts))
+
+    values = [np.arccos(np.sqrt(i*1.0/N_bits))  for i in range(N_bits)] #(bound[1] - bound[0]) / N
+    values.reverse()
+    values = (0.5 * np.pi)**-1 * np.array(values)
+
+    for bit_array in bit_array_list:
+
+        decoded_array = []
+
+        for k, indexpair_from_to in enumerate(chr_parts):
+            from_incl = indexpair_from_to[0]
+            to_incl = indexpair_from_to[1] + 1
+            single_variable_code_str =  np.array(bit_array[from_incl:to_incl])
+
+            if np.sum(single_variable_code_str) < 0.0 or np.sum(single_variable_code_str) > 1.0:
+                print("decoding error :: one-hot feasibility")
+                return {}
+
+            elif not (1. in single_variable_code_str):
+                decoded_array.append(boundaries[k][0])
+
+            else:
+                index_of_zero = np.argsort(single_variable_code_str)[-1]
+                decoded_array.append(values[index_of_zero] * (boundaries[k][1] - boundaries[k][0]) + boundaries[k][0])
+
+        decoded_array_list.append(decoded_array)
+    return  np.array(decoded_array_list)
+
+

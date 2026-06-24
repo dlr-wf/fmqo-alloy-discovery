@@ -247,7 +247,7 @@ def analyse_sampleset(sampleset, decoder, x_intervals, N_elem, N_bits, limit_out
         print('best step 1 feasible solution:', energies[0], list(rec_bits_np[0]))
 
     # decode bits from bin to real value
-    sol_set = decoder(parts, rec_bits_np, x_intervals)
+    sol_set = decoder(chr_parts=parts, bit_array_list=rec_bits_np, boundaries=x_intervals)
     N_feas_sol_found = len(rec_bits_np)
 
     # Print detailed results if requested

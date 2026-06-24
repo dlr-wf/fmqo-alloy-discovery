@@ -6,10 +6,13 @@ import sys
 import pandas as pd
 import optuna
 from optuna.samplers import TPESampler
+from fmqo.analyse import distance_correlations
 from sklearn.model_selection import train_test_split
 from fastFM import als
+from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import mean_squared_error, r2_score
-from fmqo.coding import x_to_1hot_all0, decode_list_1hot_all0_to_x
+from fmqo.coding import (x_to_1hot_all0, decode_list_1hot_all0_to_x,
+                         x_to_1hot_all0_flex_CGFM_c, decode_list_1hot_all0_flex_CGFM_c)
 from fmqo.analyse import estimate_minimum_penalty_weights, rescale_qubo_mat
 
 
@@ -187,7 +190,10 @@ class QUBO_FM_alloy_data():
         self.DDTS_utopia_param_1 = DDTS_utopia_param_1
 
         # Set decoder function
-        self.decoder = decode_list_1hot_all0_to_x
+        if self.encoder == x_to_1hot_all0:
+            self.decoder = decode_list_1hot_all0_to_x
+        if self.encoder == x_to_1hot_all0_flex_CGFM_c:
+            self.decoder = decode_list_1hot_all0_flex_CGFM_c
 
         # Handle x_intervals configuration
         self.x_intervals = x_intervals
@@ -211,6 +217,7 @@ class QUBO_FM_alloy_data():
 
         # Initialize target property storage
         self.Y_raw = []
+        self.grid_points=[]
 
 
     def optimize_hp_fm(self, trial):
@@ -250,10 +257,11 @@ class QUBO_FM_alloy_data():
 
         """
 
-        x0 = trial.suggest_int('x0', self.fm_rank, self.fm_rank)
-        x1 = trial.suggest_float('x1', 0., self.fm_init_stdev_Optuna_UpperLim)
-        x2 = trial.suggest_float('x2', 0., self.fm_l2_reg_w_Optuna_UpperLim)
-        x3 = trial.suggest_float('x3', 0., self.fm_l2_reg_V_Optuna_UpperLim)
+        #x0 = trial.suggest_int('x0', self.fm_rank, self.fm_rank)
+        x0 = trial.suggest_int('x0', 6, 6)
+        x1 = trial.suggest_float('x1', 0., self.fm_init_stdev_Optuna_UpperLim) #0.5)#
+        x2 = trial.suggest_float('x2', 0., self.fm_l2_reg_w_Optuna_UpperLim) #0.5)#
+        x3 = trial.suggest_float('x3', 0., self.fm_l2_reg_V_Optuna_UpperLim) #0.5)#
 
         return self.training_fom(x0, x1, x2, x3)
 
@@ -322,7 +330,7 @@ class QUBO_FM_alloy_data():
                     l2_reg_V=fm_l2_reg_V,
                     search_tpoint=False)
 
-        return 1.0 - self.r2_score_test  # this return value is to be minimized
+        return 1.0 - self.r2_score_val  # this return value is to be minimized
 
 
     def run_to_qubo(self):
@@ -652,18 +660,30 @@ class QUBO_FM_alloy_data():
 
         # Extract features and convert to CGFM coordinates
         self.X = data[interest_list_X].to_numpy()
-
-        # Convert Cartesian ratios to CGFM coordinates using coordinate environment
-        self.X = self.c_env.ratio_to_CGFM(self.X, self.N_elem + 1)
-
-        # Extract raw targets as numpy arrays
-        self.Y_raw = data[self.target_property].to_numpy()
+        print('qubo.X[-1]:', self.X[-1])
 
         # Store initial dataset size
         self.init_data_set_size = len(self.X)
 
+        # Extract raw targets as numpy arrays
+        self.Y_raw = data[self.target_property].to_numpy()
+
         # Normalize target property values using specified scaling method
         self.scale_features_and_set_Y(to_scale=self.Y_raw, type=self.feature_scaling_type)
+
+        # Decide about keeping (e.g., randomized) CGFM cartesian coordinate assignment or use instead assignment
+        # according to currently determined abs(Pearson coefficient) or distance-correlation ranking:
+        p = np.random.rand()
+        if p < self.c_env.p_smart:
+            print('Change to correlation-related CGFM assignment.', p, self.c_env.p_smart)
+            ranking = distance_correlations(self.X, self.Y)['abs_corr_sorting']
+            print(ranking)
+            self.c_env.set_cart_coord_assignment(ranking)
+        else:
+            print('Change not to correlation-related CGFM assignment.', p, self.c_env.p_smart)
+
+        # Convert Cartesian ratios to CGFM coordinates using coordinate environment
+        self.X = self.c_env.ratio_to_CGFM(self.X, self.N_elem + 1)
 
 
     def DDTS_transform_tp(self, utopias_dict, randomize_DDTS=False, info=True):
@@ -907,11 +927,6 @@ class QUBO_FM_alloy_data():
 
         self.X = np.concatenate((self.X, X_new), axis=0) # if active, it's in CGFM coordinates
 
-
-        # Reshuffle the variable coordinate assignments for the CGFM (preparing next AL iteration)
-        if use_CGFM:
-            self.shuffle_CGFM_mapping()
-
         self.Y_raw = np.concatenate((self.Y_raw, Y_raw_new), axis=0)
         print('merged data shape(X):', np.shape(self.X))
         print('merged data shape(Y_raw):', np.shape(self.Y_raw))
@@ -925,15 +940,33 @@ class QUBO_FM_alloy_data():
 
         print('Data update done.')
 
+        # Reshuffle the variable coordinate assignments for the CGFM (preparing next AL iteration)
+        if use_CGFM:
+            self.shuffle_CGFM_mapping()
+
+
+
 
     def shuffle_CGFM_mapping(self):
         """This function shuffles the coordinate assignments which can be variably defined for the CGFM ansatz."""
 
         print('Introduction of new CGFM<>cartesian mappings:')
         X_orig = self.c_env.CGFM_to_ratio(self.X, dim_x=self.N_elem+1)
-        self.c_env.shuffle_cart_coord()
-        self.c_env.shuffle_CGFM_coord()
-        self.X = self.c_env.ratio_to_CGFM(X_orig, dim_x=self.N_elem+1)
+
+        # Decide about shuffling CGFM cartesian coordinate assignment (probability 1.-p) or using instead assignments
+        # according to currently determined abs(Pearson coefficient) or distance-correlation ranking (probability p):
+        p = np.random.rand()
+        if p < self.c_env.p_smart:
+            print('Change to correlation-related CGFM assignment.', p, self.c_env.p_smart)
+            ranking =distance_correlations(X_orig, self.Y)['abs_corr_sorting']
+            print(ranking)
+            self.c_env.set_cart_coord_assignment(ranking)
+        else:
+            print('Change to shuffled CGFM assignment.', p, self.c_env.p_smart)
+            self.c_env.shuffle_cart_coord()
+            self.c_env.shuffle_CGFM_coord()
+
+        self.X = self.c_env.ratio_to_CGFM(X_orig, dim_x=self.N_elem + 1)
         self.c_env.print()
         print('..done.')
 
@@ -1007,7 +1040,7 @@ class QUBO_FM_alloy_data():
         parts = [[k * self.N_bits, (k + 1) * self.N_bits - 1] for k in range(self.N_elem)]
 
         # Decode binary representation back to continuous values
-        X_i_on_grid = self.decoder(parts, [merge_bin], self.x_intervals)[0]
+        X_i_on_grid = self.decoder(chr_parts=parts, bit_array_list=[merge_bin], boundaries=self.x_intervals)[0]
         if info:
             print('merge_bin', merge_bin)
             print('X_i_on_grid', X_i_on_grid)
@@ -1207,7 +1240,9 @@ class QUBO_FM_alloy_data():
         self.X_enc = []
         self.X_on_grid = np.copy(self.X)
 
+
         if info:
+            print(self.grid_points)
             print(self.X, self.x_intervals)
 
         # Handle special case for enabled CGFM ansatz
@@ -1221,12 +1256,13 @@ class QUBO_FM_alloy_data():
         # Process each data point
         for i_row, row in enumerate(self.X):
             # Encode first fraction
-            merge_bin = encoder(row[0], N=self.N_bits, bound=self.x_intervals[0])
 
+            merge_bin = encoder(row[0], N=self.N_bits, bound=self.x_intervals[0])
             # Concatenate encodings for remaining fractions
             for i_elem, elem in enumerate(row[1:]):
                 merge_bin = np.concatenate(
                     (merge_bin, encoder(elem, N=self.N_bits, bound=self.x_intervals[i_elem + 1])))
+
 
             if info:
                 print(i_row, row)
@@ -1235,7 +1271,7 @@ class QUBO_FM_alloy_data():
             parts = [[k * self.N_bits, (k + 1) * self.N_bits - 1] for k in range(self.N_elem)]
 
             # Decode back to continuous values for grid alignment
-            X_i_on_grid = self.decoder(parts, [merge_bin], self.x_intervals)[0]
+            # X_i_on_grid = self.decoder(parts, [merge_bin], self.x_intervals)[0]
 
             if rescaling:
                 # According to the encoding and the related precision limit, a rescaling of the encoded data to an aspired
@@ -1420,16 +1456,16 @@ class QUBO_FM_alloy_data():
             self.dict_fm[tp] = fm
 
             # Calculate performance metrics
-            self.r2_score_train = r2_score(fm.predict(self.dict_sparse_enc_data[tp]['X_train_s']),
-                                           self.dict_sparse_enc_data[tp]['y_train'])
-            self.r2_score_val = r2_score(fm.predict(self.dict_sparse_enc_data[tp]['X_val_s']),
-                                         self.dict_sparse_enc_data[tp]['y_val'])
-            self.r2_score_test = r2_score(fm.predict(self.dict_sparse_enc_data[tp]['X_test_s']),
-                                         self.dict_sparse_enc_data[tp]['y_test'])
+            self.r2_score_train = r2_score(y_pred=fm.predict(self.dict_sparse_enc_data[tp]['X_train_s']),
+                                           y_true=self.dict_sparse_enc_data[tp]['y_train'])
+            self.r2_score_val = r2_score(y_pred=fm.predict(self.dict_sparse_enc_data[tp]['X_val_s']),
+                                         y_true=self.dict_sparse_enc_data[tp]['y_val'])
+            self.r2_score_test = r2_score(y_pred=fm.predict(self.dict_sparse_enc_data[tp]['X_test_s']),
+                                         y_true=self.dict_sparse_enc_data[tp]['y_test'])
 
-            print(tp, '>> score on training data:', self.r2_score_train)
-            print(tp, '>> score on validation data:', self.r2_score_val)
-            print(tp, '>> score on test data:', self.r2_score_test)
+            print(tp, '>> r2 score on training data:', self.r2_score_train)
+            print(tp, '>> r2 score on validation data:', self.r2_score_val)
+            print(tp, '>> r2 score on test data:', self.r2_score_test)
 
             return 0
 
@@ -1453,16 +1489,16 @@ class QUBO_FM_alloy_data():
             first = True
 
             # Incremental training and performance tracking
-            for i in range(1, n_iter_max):
+            for i in range(1, n_iter_max+1):
                 fm.fit(self.dict_sparse_enc_data[tp]['X_train_s'], self.dict_sparse_enc_data[tp]['y_train'], n_more_iter=step_size)
                 y_pred_train = fm.predict(self.dict_sparse_enc_data[tp]['X_train_s'])
                 y_pred_val = fm.predict(self.dict_sparse_enc_data[tp]['X_val_s'])
                 y_pred_test = fm.predict(self.dict_sparse_enc_data[tp]['X_test_s'])
 
                 # Calculate metrics
-                rmse_train.append(np.sqrt(mean_squared_error(y_pred_train, self.dict_sparse_enc_data[tp]['y_train'])))
-                rmse_val.append(np.sqrt(mean_squared_error(y_pred_val, self.dict_sparse_enc_data[tp]['y_val'])))
-                rmse_test.append(np.sqrt(mean_squared_error(y_pred_test, self.dict_sparse_enc_data[tp]['y_test'])))
+                rmse_train.append(np.sqrt(mean_squared_error(y_pred=y_pred_train, y_true=self.dict_sparse_enc_data[tp]['y_train'])))
+                rmse_val.append(np.sqrt(mean_squared_error(y_pred=y_pred_val, y_true=self.dict_sparse_enc_data[tp]['y_val'])))
+                rmse_test.append(np.sqrt(mean_squared_error(y_pred=y_pred_test, y_true=self.dict_sparse_enc_data[tp]['y_test'])))
 
                 # Detect turning point in validation error (early stopping)
                 if i > 10:
@@ -1544,6 +1580,8 @@ class QUBO_FM_alloy_data():
 
         N_elem = self.N_elem
         N_bits = self.N_bits
+
+        print('shape of V:',self.dict_fm[self.target_property[0]].V_.shape)
 
 
         # determine maximum values in the quadratic and linear parts belonging to each target property for
